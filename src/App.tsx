@@ -13,6 +13,8 @@ import { ForgotPassword } from './pages/ForgetPassword';
 import { ResetPassword } from './pages/ResetPassword';
 import { ChangePassword } from './pages/ChangePassword';
 import { ForcePasswordGuard } from './components/ForcePasswordGuard';
+import { ProtectedRoute } from './components/ProtectedRoute';
+import { ShapPanel } from './components/ShapPanel';
 
 import {
   Shield, AlertTriangle, XCircle, Globe, Info,
@@ -25,20 +27,23 @@ interface HistoryEntry {
   confidence: string; risk_score: string; analyzed_at: string;
 }
 
+// Verdict dot + text colors for the history list
 const RESULT_DOTS: Record<string, string> = {
-  legitimate: 'bg-emerald-400',
-  suspicious: 'bg-yellow-400',
-  scam: 'bg-red-400',
+  'legitimate':     'bg-emerald-400',
+  'suspicious':     'bg-yellow-400',
+  'scam':           'bg-red-400',
+  'phishing alert': 'bg-red-400',
 };
 const RESULT_COLORS: Record<string, string> = {
-  legitimate: 'text-emerald-400',
-  suspicious: 'text-yellow-400',
-  scam: 'text-red-400',
+  'legitimate':     'text-emerald-400',
+  'suspicious':     'text-yellow-400',
+  'scam':           'text-red-400',
+  'phishing alert': 'text-red-400',
 };
 
 /* ── Analyzer page ───────────────────────────────────────────────────── */
 function AnalyzerPage() {
-  const { user, token, usage, refreshUsage } = useAuth();
+  const { user, token, usage, refreshUsage, upgradeToVip } = useAuth();
   const navigate = useNavigate();
 
   const [isAnalyzing, setIsAnalyzing] = useState(false);
@@ -47,6 +52,8 @@ function AnalyzerPage() {
   const [error, setError] = useState<string | null>(null);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [currentUrl, setCurrentUrl] = useState('');
+  const [showPaymentModal, setShowPaymentModal] = useState(false);
+  const [cardDetails, setCardDetails] = useState({ card_number: '', expiry: '', cvv: '', amount: 9.99 });
 
   const reachedLimit = !usage.unlimited && usage.remaining <= 0;
 
@@ -79,13 +86,25 @@ function AnalyzerPage() {
     try {
       const res = await fetch(`${API}/api/analysis/analyze`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        headers: {
+          'Content-Type':  'application/json',
+          'Authorization': `Bearer ${token}`,
+          'Cache-Control': 'no-cache',
+          'Pragma':        'no-cache',
+        },
+        cache: 'no-store',
         body: JSON.stringify({ url: inputUrl }),
       });
       if (!res.ok) { const e = await res.json(); throw new Error(e.detail || 'Analysis failed.'); }
       const data = await res.json();
       setResult(data);
-      addLog('info', `Result: ${data.result.toUpperCase()} — confidence ${Math.round(data.confidence * 100)}%`);
+
+      const displayResult =
+        data.result === 'scam' || data.result === 'Phishing Alert' ? 'POTENTIAL SCAM'
+        : data.result === 'suspicious'                            ? 'SUSPICIOUS'
+        : 'LEGITIMATE';
+
+      addLog('info', `Result: ${displayResult} — confidence ${Math.round(data.confidence * 100)}%`);
       addLog('info', 'Analysis saved to history.');
       await refreshUsage();
       await loadHistory();
@@ -96,10 +115,10 @@ function AnalyzerPage() {
   };
 
   const examples = [
-    { url: 'https://google.com', label: '✓ google.com' },
-    { url: 'https://github.com', label: '✓ github.com' },
-    { url: 'https://paypa1-secure.verify-account.xyz', label: '⚠ phishing example' },
-    { url: 'http://192.168.1.1/login', label: '✗ IP login' },
+    { url: 'https://google.com',                  label: 'google.com' },
+    { url: 'https://utas.edu.om/muscat',          label: 'utas.edu.om' },
+    { url: 'https://allegrolokalnie.xzakup.shop', label: 'phishing example' },
+    { url: 'http://192.168.1.1/login',            label: 'IP login' },
   ];
 
   return (
@@ -146,10 +165,26 @@ function AnalyzerPage() {
             </div>
           </section>
         )}
+        {user && user.Account_type === 'Free' && (
+          <div className="mb-6 p-4 rounded-xl flex items-center justify-between bg-gradient-to-r from-yellow-500/20 to-orange-500/20 border border-yellow-500/40">
+            <div>
+              <h3 className="text-yellow-400 font-bold text-lg">Upgrade to VIP</h3>
+              <p className="text-yellow-200/80 text-sm">Get unlimited URL scans for just $9.99/month.</p>
+            </div>
+            <button 
+              onClick={() => setShowPaymentModal(true)}
+              className="px-6 py-2 bg-gradient-to-r from-yellow-500 to-orange-500 hover:from-yellow-400 hover:to-orange-400 text-black font-bold rounded-lg shadow-lg"
+            >
+              Pay $9.99 & Upgrade
+            </button>
+          </div>
+        )}
 
         {user && usage.unlimited && (
           <div className="mb-6 p-3 rounded-xl flex items-center gap-2 bg-emerald-500/10 border border-emerald-500/25">
-            <p className="text-sm text-emerald-300">∞ Unlimited analyses (Admin)</p>
+            <p className="text-sm text-emerald-300">
+                ∞ Unlimited analyses ({user.Account_type === 'VIP' ? 'VIP' : 'Admin'})
+            </p>
           </div>
         )}
 
@@ -157,8 +192,8 @@ function AnalyzerPage() {
           <div className={`mb-6 p-3 rounded-xl flex items-center justify-between gap-3 ${reachedLimit ? 'bg-red-500/10 border border-red-500/25' : 'bg-yellow-500/10 border border-yellow-500/20'}`}>
             <p className={`text-sm ${reachedLimit ? 'text-red-300' : 'text-yellow-300'}`}>
               {reachedLimit
-                ? '🚫 Daily limit reached. Resets at midnight UTC.'
-                : `⚡ ${usage.remaining} free ${usage.remaining === 1 ? 'analysis' : 'analyses'} remaining today.`}
+                ? 'Daily limit reached. Resets at midnight UTC.'
+                : `${usage.remaining} free ${usage.remaining === 1 ? 'analysis' : 'analyses'} remaining today.`}
             </p>
           </div>
         )}
@@ -170,7 +205,7 @@ function AnalyzerPage() {
               Enter URL to Analyze
               {user && (
                 <span className="ml-auto text-xs text-blue-500 font-normal">
-                  {usage.unlimited
+                  {usage.unlimited || user.Account_type === 'VIP'
                     ? `${usage.used} used today · Unlimited`
                     : `${usage.used} / ${usage.limit} used today`}
                 </span>
@@ -264,6 +299,69 @@ function AnalyzerPage() {
           <p className="text-xs text-blue-700">FastAPI + PostgreSQL + React</p>
         </div>
       </footer>
+      {showPaymentModal && (
+        <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
+          <div className="bg-blue-950 border border-blue-800 rounded-2xl p-6 w-full max-w-md shadow-2xl">
+            <h3 className="text-xl font-bold text-white mb-4">Secure Checkout</h3>
+            <p className="text-blue-300 text-sm mb-6">Amount due: <strong className="text-white">$9.99</strong></p>
+            
+            <div className="space-y-4">
+              <div>
+                <label className="text-xs text-blue-400 mb-1 block">Card Number</label>
+                <input 
+                  type="text" placeholder="4242 4242 4242 4242"
+                  value={cardDetails.card_number}
+                  onChange={e => setCardDetails({...cardDetails, card_number: e.target.value})}
+                  className="w-full bg-blue-900/50 border border-blue-700/50 rounded-lg p-3 text-white font-mono" 
+                />
+              </div>
+              <div className="flex gap-4">
+                <div className="flex-1">
+                  <label className="text-xs text-blue-400 mb-1 block">Expiry</label>
+                  <input 
+                    type="text" placeholder="MM/YY"
+                    value={cardDetails.expiry}
+                    onChange={e => setCardDetails({...cardDetails, expiry: e.target.value})}
+                    className="w-full bg-blue-900/50 border border-blue-700/50 rounded-lg p-3 text-white font-mono" 
+                  />
+                </div>
+                <div className="flex-1">
+                  <label className="text-xs text-blue-400 mb-1 block">CVV</label>
+                  <input 
+                    type="text" placeholder="123" maxLength={3}
+                    value={cardDetails.cvv}
+                    onChange={e => setCardDetails({...cardDetails, cvv: e.target.value})}
+                    className="w-full bg-blue-900/50 border border-blue-700/50 rounded-lg p-3 text-white font-mono" 
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="flex gap-3 mt-8">
+              <button 
+                onClick={() => setShowPaymentModal(false)}
+                className="flex-1 py-3 rounded-xl font-bold text-blue-300 bg-blue-900/50 hover:bg-blue-900"
+              >
+                Cancel
+              </button>
+              <button 
+                onClick={async () => {
+                  try {
+                    await upgradeToVip(cardDetails);
+                    setShowPaymentModal(false);
+                    alert("Payment Successful! You are now VIP.");
+                  } catch (e: any) {
+                    alert(e.message); 
+                  }
+                }}
+                className="flex-1 py-3 rounded-xl font-bold text-black bg-gradient-to-r from-yellow-500 to-orange-500 hover:scale-[1.02] transition-transform"
+              >
+                Pay Now
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -273,23 +371,21 @@ function ResultsDisplay({ result, currentUrl }: { result: any; currentUrl: strin
   const { result: verdict, confidence, risk_score, details } = result;
   const { domain, ssl, features, classification } = details;
 
-  // Whether the certificate was actually retrievable.
-  // Fallback to true for older API responses that don't include the flag,
-  // so nothing breaks if the backend hasn't been updated yet.
   const certAvailable: boolean = ssl?.is_available !== false;
 
   type Cfg = { textColor: string; border: string; bg: string; label: string; gradient: string };
   const cfgMap: Record<string, Cfg> = {
-    legitimate: { textColor: 'text-green-400', border: 'border-green-500/30', bg: 'bg-green-500/10', label: 'LEGITIMATE', gradient: 'from-green-500 to-emerald-500' },
-    suspicious: { textColor: 'text-yellow-400', border: 'border-yellow-500/30', bg: 'bg-yellow-500/10', label: 'SUSPICIOUS', gradient: 'from-yellow-500 to-orange-500' },
-    scam: { textColor: 'text-red-400', border: 'border-red-500/30', bg: 'bg-red-500/10', label: 'POTENTIAL SCAM', gradient: 'from-red-500 to-rose-500' },
+    'legitimate':     { textColor: 'text-green-400',  border: 'border-green-500/30',  bg: 'bg-green-500/10',  label: 'LEGITIMATE',     gradient: 'from-green-500 to-emerald-500' },
+    'suspicious':     { textColor: 'text-yellow-400', border: 'border-yellow-500/30', bg: 'bg-yellow-500/10', label: 'SUSPICIOUS',     gradient: 'from-yellow-500 to-orange-500' },
+    'scam':           { textColor: 'text-red-400',    border: 'border-red-500/30',    bg: 'bg-red-500/10',    label: 'POTENTIAL SCAM', gradient: 'from-red-500 to-rose-500' },
+    'phishing alert': { textColor: 'text-red-400',    border: 'border-red-500/30',    bg: 'bg-red-500/10',    label: 'POTENTIAL SCAM', gradient: 'from-red-500 to-rose-500' },
   };
-  const cfg = cfgMap[verdict] ?? cfgMap.suspicious;
+  const verdictKey = (verdict ?? 'suspicious').toLowerCase();
+  const cfg = cfgMap[verdictKey] ?? cfgMap['suspicious'];
 
   const confPct = Math.round(confidence * 100);
   const riskPct = Math.round(risk_score * 100);
 
-  // Algorithm-aware key strength (only meaningful if cert is available)
   const keyAlgo = features?.key_algorithm ?? 'RSA';
   const keyBits = features?.key_length ?? 0;
   const keyStrong = keyAlgo === 'EC' ? keyBits >= 256 : keyBits >= 2048;
@@ -307,9 +403,9 @@ function ResultsDisplay({ result, currentUrl }: { result: any; currentUrl: strin
       <div className={`p-6 rounded-2xl ${cfg.bg} border ${cfg.border}`}>
         <div className="flex flex-col md:flex-row items-center gap-6">
           <div className={`p-4 rounded-2xl ${cfg.bg} border ${cfg.border}`}>
-            {verdict === 'legitimate'
+            {verdictKey === 'legitimate'
               ? <Shield className={`w-12 h-12 ${cfg.textColor}`} />
-              : verdict === 'suspicious'
+              : verdictKey === 'suspicious'
                 ? <AlertTriangle className={`w-12 h-12 ${cfg.textColor}`} />
                 : <XCircle className={`w-12 h-12 ${cfg.textColor}`} />}
           </div>
@@ -346,7 +442,80 @@ function ResultsDisplay({ result, currentUrl }: { result: any; currentUrl: strin
         </div>
       </div>
 
-      {/* Certificate features — OR unavailable banner */}
+      {/* Certificate-uncertain advisory banner */}
+      {!certAvailable && (
+        <div className="bg-yellow-500/10 border border-yellow-500/25 rounded-xl p-4 flex items-start gap-3">
+          <AlertTriangle className="w-5 h-5 text-yellow-400 flex-shrink-0 mt-0.5" />
+          <div>
+            <p className="text-yellow-300 font-semibold text-sm">Certificate could not be verified</p>
+            <p className="text-yellow-200/70 text-xs mt-1">
+              This domain did not present a retrievable TLS certificate. While this often indicates phishing,
+              it may also occur for temporarily offline servers. Verify the site manually before acting on this result.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Model Score Breakdown */}
+      {certAvailable ? (
+        <div className="bg-blue-950/60 rounded-xl p-5 border border-blue-800/50">
+          <h4 className="font-semibold mb-4 flex items-center gap-2 text-white">
+            <Brain className="w-5 h-5 text-purple-400" />Model Score Breakdown
+          </h4>
+          <div className="grid grid-cols-3 gap-4">
+            <div className="text-center p-3 rounded-lg bg-cyan-500/10 border border-cyan-500/25">
+              <p className="text-xs text-cyan-400 mb-1">Certificate Model</p>
+              <p className="text-2xl font-bold text-white">
+                {classification.cert_score != null ? `${Math.round(classification.cert_score * 100)}%` : '—'}
+              </p>
+              <p className="text-xs text-blue-500 mt-1">weight 70%</p>
+            </div>
+            <div className="text-center p-3 rounded-lg bg-sky-500/10 border border-sky-500/25">
+              <p className="text-xs text-sky-400 mb-1">Hostname Model</p>
+              <p className="text-2xl font-bold text-white">
+                {classification.url_score != null ? `${Math.round(classification.url_score * 100)}%` : '—'}
+              </p>
+              <p className="text-xs text-blue-500 mt-1">weight 30%</p>
+            </div>
+            <div className={`text-center p-3 rounded-lg ${cfg.bg} border ${cfg.border}`}>
+              <p className={`text-xs ${cfg.textColor} mb-1`}>Fused Score</p>
+              <p className={`text-2xl font-bold ${cfg.textColor}`}>
+                {Math.round((classification.fused ?? 0) * 100)}%
+              </p>
+              <p className="text-xs text-blue-500 mt-1">final verdict</p>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className="bg-red-500/10 border border-red-500/25 rounded-xl p-5">
+          <h4 className="font-semibold mb-3 flex items-center gap-2 text-red-300">
+            <AlertTriangle className="w-5 h-5" />Certificate Not Retrievable
+          </h4>
+          <p className="text-sm text-red-200/80 mb-3">
+            The TLS certificate for <span className="font-mono">{domain?.full_domain || currentUrl}</span> could not be fetched.
+            The server may be offline, blocking TLS handshakes, or the domain no longer resolves.
+          </p>
+          <div className="grid grid-cols-2 gap-3 mt-4">
+            <div className="p-3 rounded-lg bg-blue-900/40 border border-blue-800/40 text-center">
+              <p className="text-xs text-blue-400 mb-1">Hostname Model</p>
+              <p className="text-lg font-bold text-white">
+                {classification.url_score != null ? `${Math.round(classification.url_score * 100)}%` : '—'}
+              </p>
+            </div>
+            <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/25 text-center">
+              <p className="text-xs text-red-400 mb-1">Default Verdict</p>
+              <p className="text-lg font-bold text-red-300">POTENTIAL SCAM</p>
+            </div>
+          </div>
+          <p className="text-xs text-red-300/60 mt-4 italic">
+            When a certificate cannot be retrieved, the system defaults to a phishing verdict
+            because certificate absence is a strong phishing indicator. This is a deliberate
+            safety choice — legitimate services almost always present valid certificates.
+          </p>
+        </div>
+      )}
+
+      {/* Certificate features */}
       <div>
         <h4 className="font-semibold mb-4 flex items-center gap-2 text-white">
           <Brain className="w-5 h-5 text-cyan-400" />Certificate Feature Analysis
@@ -417,7 +586,7 @@ function ResultsDisplay({ result, currentUrl }: { result: any; currentUrl: strin
           ].map(r => <InfoRow key={r.label} label={r.label} value={String(r.value)} status={r.status} mono={r.mono} />)}
           {domain?.suspicious_keywords?.length > 0 && (
             <div className="mt-3 p-3 bg-yellow-500/10 rounded-lg border border-yellow-500/20">
-              <p className="text-xs text-yellow-400 mb-2 font-medium">⚠️ Suspicious Keywords:</p>
+              <p className="text-xs text-yellow-400 mb-2 font-medium">Suspicious Keywords:</p>
               <div className="flex flex-wrap gap-1">
                 {domain.suspicious_keywords.map((kw: string) => (
                   <span key={kw} className="px-2 py-0.5 bg-yellow-500/20 rounded text-xs text-yellow-300">{kw}</span>
@@ -432,7 +601,7 @@ function ResultsDisplay({ result, currentUrl }: { result: any; currentUrl: strin
           <div className="mb-4">
             {!certAvailable ? (
               <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-sm font-medium bg-red-500/20 text-red-400 border border-red-500/30">
-                ⚠ Certificate not retrievable
+                Certificate not retrievable
               </span>
             ) : ssl?.is_valid ? (
               <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-sm font-medium bg-green-500/20 text-green-400 border border-green-500/30">
@@ -457,20 +626,26 @@ function ResultsDisplay({ result, currentUrl }: { result: any; currentUrl: strin
         </div>
       </div>
 
-      {/* Analysis summary */}
+      {/* Analysis summary — strip ⚠ ✓ ℹ symbols from displayed text */}
       <div className="bg-blue-950/60 rounded-xl p-5 border border-blue-800/50">
         <h4 className="font-semibold mb-4 flex items-center gap-2 text-white">
           <CheckSquare className="w-5 h-5 text-emerald-400" />Analysis Summary
         </h4>
         <ul className="space-y-2">
-          {classification?.reasons?.map((r: string, i: number) => (
-            <li key={i} className="flex items-start gap-3 py-1">
-              <span className={`mt-1.5 w-2 h-2 rounded-full flex-shrink-0 ${r.startsWith('✓') ? 'bg-green-400' : r.startsWith('⚠') ? 'bg-yellow-400' : 'bg-blue-400'}`} />
-              <span className="text-sm text-blue-200">{r}</span>
-            </li>
-          ))}
+          {classification?.reasons?.map((r: string, i: number) => {
+            const stripped = r.replace(/^[⚠✓ℹ]\s*/, '');
+            return (
+              <li key={i} className="flex items-start gap-3 py-1">
+                <span className={`mt-1.5 w-2 h-2 rounded-full flex-shrink-0 ${r.startsWith('✓') ? 'bg-green-400' : r.startsWith('⚠') ? 'bg-yellow-400' : 'bg-blue-400'}`} />
+                <span className="text-sm text-blue-200">{stripped}</span>
+              </li>
+            );
+          })}
         </ul>
       </div>
+
+      {/* SHAP explanation — only when certificate was retrievable */}
+      {certAvailable && <ShapPanel url={currentUrl} />}
     </div>
   );
 }
@@ -515,6 +690,16 @@ function InfoRow({ label, value, status = 'neutral', mono = false }: {
 
 /* ── Routes ──────────────────────────────────────────────────────────── */
 function AppShell() {
+  useEffect(() => {
+    const handleBackButton = (e: PopStateEvent) => {
+      if (!localStorage.getItem('truesite_token')) {
+        window.location.replace('/signin');
+      }
+    };
+    window.addEventListener('popstate', handleBackButton);
+    return () => window.removeEventListener('popstate', handleBackButton);
+  }, []);
+
   return (
     <Routes>
       <Route path="/signin" element={<SignIn />} />
@@ -525,15 +710,13 @@ function AppShell() {
       <Route path="/verify-email-pending" element={<VerifyEmailPending />} />
       <Route path="/change-password" element={<ChangePassword />} />
       <Route path="/admin" element={
-        <ForcePasswordGuard>
-          <AdminDashboard />
-        </ForcePasswordGuard>
+        <ProtectedRoute requireAdmin={true}>
+          <ForcePasswordGuard>
+            <AdminDashboard />
+          </ForcePasswordGuard>
+        </ProtectedRoute>
       } />
-      <Route path="/" element={
-        <ForcePasswordGuard>
-          <><Navbar /><AnalyzerPage /></>
-        </ForcePasswordGuard>
-      } />
+      <Route path="/" element={<><Navbar /><AnalyzerPage /></>} />
     </Routes>
   );
 }

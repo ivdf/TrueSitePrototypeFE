@@ -101,8 +101,7 @@ export function Register() {
                          error.toLowerCase().includes('network');
   const isBreachError  = error.toLowerCase().includes('breach') ||
                          error.toLowerCase().includes('pwned');
-  const isEmailTaken   = error.toLowerCase().includes('already registered') ||
-                         error.toLowerCase().includes('email');
+    const isEmailTaken   = error.toLowerCase().includes('already registered');
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();

@@ -23,11 +23,14 @@ interface AuthContextType {
   forcePasswordChange: boolean;
   usage:               UsageState;
   login:               (email: string, password: string) => Promise<void>;
+  setSession:          (token: string, user: User, force: boolean) => void;
   register:            (name: string, email: string, password: string) => Promise<any>;
   logout:              () => void;
   isAdmin:             () => boolean;
   refreshUsage:        () => Promise<void>;
   clearForceChange:    () => void;
+  upgradeToVip: (cardDetails: any) => Promise<any>; 
+  isLoading:           boolean;
 }
 
 const AuthContext = createContext<AuthContextType | null>(null);
@@ -48,6 +51,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [token,               setToken]               = useState<string | null>(null);
   const [forcePasswordChange, setForcePasswordChange] = useState(false);
   const [usage,               setUsage]               = useState<UsageState>(DEFAULT_USAGE);
+  const [isLoading,           setIsLoading]           = useState(true); 
 
   useEffect(() => {
     const restore = () => {
@@ -56,7 +60,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const f = localStorage.getItem('truesite_force_change');
       if (t && u) {
         setToken(t);
-        setUser(JSON.parse(u));
+        try {
+  setUser(JSON.parse(u));
+} catch {
+  setUser(null);
+}
         if (f === 'true') setForcePasswordChange(true);
       } else {
         setToken(null);
@@ -65,11 +73,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
 
     restore();
+    setIsLoading(false);
 
-    const handlePopState = () => {
+        const handlePopState = () => {
       const t = localStorage.getItem('truesite_token');
-      if (!t) window.location.replace('/signin');
-      else restore();
+      if (!t) {
+        // Force React to clear the user state immediately so the ProtectedRoute kicks in
+        setToken(null);
+        setUser(null);
+        window.location.replace('/signin'); 
+      } else {
+        restore();
+      }
     };
 
     window.addEventListener('popstate', handlePopState);
@@ -107,11 +122,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setToken(data.access_token);
     setUser(data.user);
 
-    const force = !!data.force_password_change;
+    const force = data.force_password_change;
     setForcePasswordChange(force);
 
     localStorage.setItem('truesite_token', data.access_token);
     localStorage.setItem('truesite_user',  JSON.stringify(data.user));
+    localStorage.setItem('truesite_force_change', force ? 'true' : 'false');
+  };
+
+const setSession = (newToken: string, newUser: User, force: boolean) => {
+    setToken(newToken);
+    setUser(newUser);
+    setForcePasswordChange(force);
+    localStorage.setItem('truesite_token', newToken);
+    localStorage.setItem('truesite_user', JSON.stringify(newUser));
     localStorage.setItem('truesite_force_change', force ? 'true' : 'false');
   };
 
@@ -124,7 +148,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return await handleResponse(res);
   };
 
-  const logout = () => {
+    const logout = () => {
     setUser(null);
     setToken(null);
     setForcePasswordChange(false);
@@ -132,26 +156,61 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     localStorage.removeItem('truesite_token');
     localStorage.removeItem('truesite_user');
     localStorage.removeItem('truesite_force_change');
+    
+    // Force the browser to clear the page from history
+    window.history.pushState(null, '', '/signin');
     window.location.replace('/signin');
+    window.location.reload(); // Force a hard reload to wipe memory
   };
 
   const clearForceChange = () => {
     setForcePasswordChange(false);
     localStorage.setItem('truesite_force_change', 'false');
   };
+    const upgradeToVip = async (cardDetails: any) => {
+    if (!token) return;
+    try {
+      const res = await fetch(`${API}/api/auth/simulate-payment`, {
+        method: 'POST',
+        headers: { 
+          'Content-Type': 'application/json', // <-- Added this line
+          Authorization: `Bearer ${token}` 
+        },
+        body: JSON.stringify(cardDetails) // <-- Added this line to send card info
+      });
+      
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Payment failed"); // <-- Changed to show backend error
+
+      // Update local state
+      if (user) {
+        const updatedUser = { ...user, Account_type: "VIP" };
+        setUser(updatedUser);
+        localStorage.setItem('truesite_user', JSON.stringify(updatedUser));
+      }
+
+      // Refresh usage (so it shows unlimited)
+      await refreshUsage();
+
+      return data;
+    } catch (err: any) {
+      throw new Error(err.message);
+    }
+  };
 
   const isAdmin = () => user?.Role === 'Admin';
 
-  return (
+    return (
     <AuthContext.Provider value={{
-      user, token, forcePasswordChange, usage,
-      login, register, logout, isAdmin, refreshUsage, clearForceChange,
+      user, token, forcePasswordChange, usage, isLoading,
+      login,setSession, register, logout, isAdmin, refreshUsage, clearForceChange,
+      upgradeToVip, 
     }}>
       {children}
     </AuthContext.Provider>
   );
 }
-
+ 
 export function useAuth() {
   const ctx = useContext(AuthContext);
   if (!ctx) throw new Error('useAuth must be used inside AuthProvider');

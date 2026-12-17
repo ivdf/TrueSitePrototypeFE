@@ -48,7 +48,7 @@ export function Navbar() {
                 <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-blue-900/50 border border-blue-800/50">
                   <User className="w-3.5 h-3.5 text-blue-400" />
                   <span className="text-sm text-blue-200 max-w-[140px] truncate">{user.full_name}</span>
-                  <span className="text-xs text-blue-500">· {user.Role}</span>
+                  <span className="text-xs text-blue-500">· {user.Account_type === 'VIP' ? 'VIP' : user.Role}</span>
                 </div>
 
                 {/* Logout */}
@@ -81,7 +81,7 @@ export function Navbar() {
           <div className="md:hidden px-4 pb-4 flex flex-col gap-2 border-t border-blue-800/50">
             {user ? (
               <>
-                <span className="text-blue-400 text-xs pt-2">{user.Email} · {user.Role}</span>
+                <span className="text-blue-400 text-xs pt-2">{user.Email} · {user.Account_type === 'VIP' ? 'VIP' : user.Role}</span>
                 
                 {/* Mobile reset password option */}
                 <button 
